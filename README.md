@@ -18,7 +18,7 @@
 
 ![crypto](https://img.shields.io/badge/crypto-AES--256--GCM-8957e5?style=for-the-badge&labelColor=1b1b2f)
 ![kdf](https://img.shields.io/badge/KDF-HKDF--SHA256-8957e5?style=for-the-badge&labelColor=1b1b2f)
-![loc](https://img.shields.io/badge/code-5%2C129%20LOC-informational?style=for-the-badge&labelColor=1b1b2f)
+![loc](https://img.shields.io/badge/code-5%2C477%20LOC-informational?style=for-the-badge&labelColor=1b1b2f)
 
 </div>
 
@@ -79,7 +79,7 @@
     │            .hta         │         │  queues commands        │
     │            .lnk         │         │  collects results       │
     └─────────────────────────┘         └─────────────────────────┘
-             5,129 LOC · 26 Python modules · 6 runtime deps
+             5,477 LOC · 27 modules · 40 tests
 ```
 
 ### The 60-second version
@@ -252,21 +252,22 @@ flowchart TB
 flowchart LR
     NS["nightshade.py<br/><i>656 LOC · CLI</i>"]
 
-    subgraph COREMOD["core/ · 679 LOC"]
+    subgraph COREMOD["core/ · 891 LOC"]
+        TR["transport.py<br/>212"]
         CR["crypto.py<br/>59"]
         EV["evasion.py<br/>212"]
         OB["obfuscation.py<br/>199"]
         AF["anti_forensics.py<br/>204"]
     end
 
-    subgraph PAY["payloads/ · 783 LOC"]
+    subgraph PAY["payloads/ · 866 LOC"]
         PS["powershell.py<br/>206"]
         ST["stager.py<br/>239"]
         VBA["vba.py<br/>114"]
         SC["shellcode.py<br/>213"]
     end
 
-    subgraph DOCS["documents/ · 1,167 LOC"]
+    subgraph DOCS["documents/ · 1,184 LOC"]
         XL["excel.py<br/>240"]
         PDF["pdf.py<br/>305"]
         HTA["hta.py<br/>239"]
@@ -274,7 +275,7 @@ flowchart LR
         TPL["templates.py<br/>106"]
     end
 
-    subgraph C2M["c2/ · 1,484 LOC"]
+    subgraph C2M["c2/ · 1,520 LOC"]
         SRV["server.py<br/>727"]
         PRO["protocol.py<br/>334"]
         DNSH["handlers/dns.py<br/>421"]
@@ -287,7 +288,8 @@ flowchart LR
     end
 
     NS --> PS & ST & XL & PDF & HTA & LNK & SRV & DNSH & NGK & DOM & TLS
-    SRV --> CR & PRO & ST & EV & OB
+    SRV --> TR & CR & PRO & ST & EV & OB
+    PS --> TR
     PRO --> CR
     ST --> EV & OB
     PS --> CR & EV
@@ -297,12 +299,14 @@ flowchart LR
 
     classDef cli fill:#6f42c1,stroke:#d2a8ff,stroke-width:3px,color:#fff
     classDef core fill:#1f6feb,stroke:#a5d6ff,color:#fff
+    classDef tr fill:#8957e5,stroke:#d2a8ff,stroke-width:3px,color:#fff
     classDef pay fill:#238636,stroke:#7ee787,color:#fff
     classDef doc fill:#9e6a03,stroke:#f2cc60,color:#fff
     classDef c2 fill:#d73a49,stroke:#ffb3ba,color:#fff
     classDef infra fill:#6e7681,stroke:#c9d1d9,color:#fff
     class NS cli
     class CR,EV,OB,AF core
+    class TR tr
     class PS,ST,VBA,SC pay
     class XL,PDF,HTA,LNK,TPL doc
     class SRV,PRO,DNSH c2
@@ -313,23 +317,23 @@ flowchart LR
 
 ```mermaid
 pie showData
-    title Lines of code by subsystem (5,129 total)
-    "c2/ — server, protocol, DNS" : 1484
-    "documents/ — four droppers" : 1167
-    "payloads/ — PS, stager, VBA" : 783
-    "core/ — crypto, evasion, obf" : 679
+    title Lines of code by subsystem (5,477 total)
+    "c2/ — server, protocol, DNS" : 1520
+    "documents/ — four droppers" : 1184
+    "payloads/ — PS, stager, VBA" : 866
+    "core/ — encryption + transport" : 891
     "nightshade.py — CLI" : 656
     "infrastructure/ — ngrok, TLS" : 360
 ```
 
 | Subsystem | Files | LOC | Share | Density verdict |
 |-----------|:-----:|----:|------:|-----------------|
-| `c2/` | 5 | 1,484 | 28.9% | Largest surface, weakest auth |
-| `documents/` | 6 | 1,167 | 23.1% | Four working builders |
-| `payloads/` | 5 | 783 | 15.5% | Solid generator layer |
-| `core/` | 5 | 679 | 13.2% | Evasion has dead code |
-| `nightshade.py` | 1 | 656 | 12.8% | God-module, needs split |
-| `infrastructure/` | 4 | 360 | 7.0% | Clean and small |
+| `c2/` | 5 | 1,520 | 27.8% | Largest surface, weakest auth |
+| `documents/` | 6 | 1,184 | 21.6% | Four working builders |
+| `payloads/` | 5 | 866 | 15.8% | Solid generator layer |
+| `core/` | 6 | 891 | 16.3% | Transport plus legacy crypto |
+| `nightshade.py` | 1 | 656 | 12.0% | God-module, needs split |
+| `infrastructure/` | 4 | 360 | 6.6% | Clean and small |
 
 ---
 
@@ -345,29 +349,34 @@ NIGHTSHADE-C4/
 ├── LICENSE                               MIT · © 2025 ekomsSavior
 ├── .gitignore                            NEW — blocks certs, DBs, droppers
 │
-├── core/                            679 LOC
-│   ├── crypto.py                     59      AES-256-GCM + HKDF-SHA256
-│   ├── evasion.py                   212      AMSI ×5, ETW ×2, sandbox ×8
+├── core/                            891 LOC
+│   ├── transport.py                 212      NSC4 envelope: CBC + HMAC (F-15)
+│   ├── crypto.py                     59      AES-256-GCM, staging body only
+│   ├── evasion.py                   212      AMSI ×5, ETW ×2, sandbox ×7
 │   ├── obfuscation.py               199      PS + VBA polymorphic engines
-│   └── anti_forensics.py            204      MotW strip, timestomp, log wipe
+│   └── anti_forensics.py            208      MotW strip, timestomp, log wipe
 │
-├── payloads/                        783 LOC
-│   ├── powershell.py                206      Tier 1/2/3 implant generators
-│   ├── stager.py                    239      Stage 0/1/2 generators
+├── payloads/                        866 LOC
+│   ├── powershell.py                289      Tier 1/2/3 implants + NSC4 transport
+│   ├── stager.py                    249      Stage 0/1/2 generators
 │   ├── vba.py                       114      VBA macro factory
 │   └── shellcode.py                 213      Shellcode runners (unused)
 │
-├── documents/                     1,167 LOC
-│   ├── excel.py                     240      OOXML builder + OLE template
+├── documents/                     1,184 LOC
+│   ├── excel.py                     256      OOXML builder + OLE template
 │   ├── pdf.py                       305      OpenAction JavaScript PDF
 │   ├── hta.py                       239      MSHTML auto-execute
 │   ├── lnk.py                       277      Shortcut + obfuscated PS
 │   └── templates.py                 106      10 social-engineering lures
 │
-├── c2/                            1,484 LOC
-│   ├── server.py                    727      Flask + reverse shell + console
-│   ├── protocol.py                  334      Messages, sessions, tasks
+├── c2/                            1,520 LOC
+│   ├── server.py                    759      Flask + reverse shell + console
+│   ├── protocol.py                  338      Messages, sessions, tasks
 │   └── handlers/dns.py              421      Raw UDP DNS C2 responder
+│
+├── tests/                           598 LOC
+│   ├── test_crypto_transport.py     387      KAT + oracle parity (F-15)
+│   └── test_c2_handshake.py         211      HTTP handshake + rejections
 │
 └── infrastructure/                  360 LOC
     ├── ngrok.py                     101      Tunnel lifecycle
@@ -733,13 +742,30 @@ flowchart LR
 | `/stage0/<sid>` | GET | Stage 0 beacon stub | none | Weak | Regenerates per request |
 | `/stage1/<sid>` | GET | Stage 1 evasion preamble | none | Weak | |
 | `/stage2/<sid>` | GET | Stage 2 implant | none | Weak | **Tier hardcoded to 2** |
-| `/c2/checkin` | POST | Implant beacon | header presence | Weak | 200 on garbage ciphertext |
-| `/c2/result` | POST | Task result callback | header presence | Weak | |
+| `/c2/checkin` | POST | Implant beacon | **HMAC-authenticated** | Strong | 401 wrong key, 415 legacy body |
+| `/c2/result` | POST | Task result callback | **HMAC-authenticated** | Strong | forged results rejected |
 | `/c2/command` | POST | **Queue a command** | **none** | Critical | **Verified exploitable** |
 | `/c2/sessions` | GET | List all sessions | **none** | Weak | Leaks hostnames |
 | `/c2/tasks` | GET | View task queue | **none** | Weak | |
 | `/c2/history` | GET | Task history (`?format=csv`) | **none** | Weak | Bulk exfil of results |
 | `/admin/stats` | GET | Server statistics | **none** | Weak | Recon aid |
+
+### Wire format
+
+```mermaid
+packet-beta
+    title NSC4 envelope (base64-decoded)
+    0-3: "magic NSC4"
+    4: "ver"
+    5-20: "nonce / CBC IV (16 B)"
+    21-52: "ciphertext (16 B blocks)"
+    53-84: "HMAC-SHA256 tag (32 B)"
+```
+
+> **Finding F-15 — closed.** Beacons are authenticated end to end: HMAC-SHA256 over
+> `magic, version, nonce, ciphertext`, with independent HKDF-derived encryption and MAC keys.
+> Any body that is not an NSC4 envelope is rejected as **415**; any envelope that fails the
+> MAC is rejected as **401**. See [NAV-09](#nav-09-cryptography) for the design.
 
 > **Finding F-01 — verified, high severity.**
 > During this session's audit, an anonymous `curl` posted `{"session_id":"x","command":"whoami"}` to `POST /c2/command` and received:
@@ -862,57 +888,138 @@ sequenceDiagram
 
 ## NAV-09 · Cryptography
 
-### 9.1 Design
+Two cryptographic layers exist. They are **not** interchangeable, and the difference matters when reading the rest of this document.
+
+| Layer | Module | Protects | Status |
+|-------|--------|----------|:------:|
+| **Envelope** | `core/transport.py` + inline PS | Every byte on the wire between implant and C2 | New |
+| Key derivation | `core/crypto.py` | Campaign passphrase to key material | Stable |
+| Staging payload | `core/crypto.py` | The `/template.ole` body only | Legacy |
+
+### 9.1 The NSC4 envelope
 
 ```mermaid
 flowchart LR
-    PP["passphrase<br/><i>str</i>"] --> HKDF["HKDF-SHA256<br/>salt: nightshade_v3_salt<br/>info: nightshade-c2-v3<br/>len: 32"]
-    HKDF --> KEY["AES-256 key"]
-    N["os.urandom<br/>12 B nonce"] --> GCM
-    KEY --> GCM["AES-256-GCM<br/>encrypt_and_digest"]
-    PT["plaintext"] --> GCM
-    GCM --> CT["ciphertext"]
-    GCM --> TAG["16 B tag"]
-    N --> OUT
-    CT --> OUT
-    TAG --> OUT
-    OUT["b64(nonce‖ct‖tag)"] --> WIRE["wire"]
+    PP["campaign passphrase"] --> EX["HKDF-SHA256<br/>Extract<br/><i>salt: nightshade_v3_salt</i>"]
+    EX --> PRK["PRK"]
+    PRK -->|"info: nightshade-c2-enc-v3"| EK["enc_key<br/>32 B"]
+    PRK -->|"info: nightshade-c2-mac-v3"| MK["mac_key<br/>32 B"]
+
+    N["os.urandom<br/>16 B nonce = CBC IV"] --> AES
+    EK --> AES["AES-256-CBC<br/>PKCS7"]
+    PT["plaintext JSON"] --> AES
+    AES --> CT["ciphertext"]
+
+    N --> HDR["header<br/>magic, ver, nonce"]
+    HDR --> MAC
+    CT --> MAC["HMAC-SHA256"]
+    MK --> MAC
+    MAC --> TAG["tag 32 B"]
+
+    HDR --> WIRE
+    CT --> WIRE
+    TAG --> WIRE["b64(header, ct, tag)"]
 
     classDef key fill:#2d2416,stroke:#bf8700,color:#f2cc60
     classDef aes fill:#6f42c1,stroke:#d2a8ff,color:#fff
     classDef wire fill:#0d1f2d,stroke:#4493f8,color:#a5d6ff
-    class PP,HKDF,KEY,N key
-    class GCM,CT,TAG aes
-    class PT,OUT,WIRE wire
+    class PP,EX,PRK,EK,MK,N key
+    class AES,CT,MAC,TAG aes
+    class PT,HDR,WIRE wire
 ```
 
-### 9.2 Verified behaviour
+**Wire format** — `base64( magic[4] ‖ version[1] ‖ nonce[16] ‖ ciphertext[n] ‖ tag[32] )`, 53 B of overhead before base64 expansion.
 
-| Test | Input | Expected | Observed | Verdict |
-|------|-------|----------|----------|:-------:|
-| Round-trip | `"exfil: creds.txt"` | identical | identical | Pass |
-| Ciphertext length | 17 B plaintext | 45 B raw → 60 B b64 | 60 B | Pass |
-| Tamper tag | last 4 chars → `AAAA` | `None` | `None` | Pass |
-| Wrong passphrase | `"other"` | `None` | `None` | Pass |
-| Nonce reuse | 2 encrypts | different CT | different CT | Pass |
+| Field | Size | Notes |
+|-------|-----:|-------|
+| `magic` | 4 B | `NSC4` — lets the server reject legacy or foreign bodies as **415**, not 401 |
+| `version` | 1 B | `0x04`, bumped independently of the package |
+| `nonce` | 16 B | CSPRNG, doubles as the CBC IV, covered by the MAC |
+| `ciphertext` | n | AES-256-CBC / PKCS7 |
+| `tag` | 32 B | HMAC-SHA256 over `magic ‖ version ‖ nonce ‖ ciphertext` |
 
-### 9.3 Crypto grading
+**Why CBC and HMAC rather than GCM.** The targets run Windows PowerShell 5.1 on .NET Framework 4.x, which has no `[System.Security.Cryptography.AesGcm]` and no GCM `CipherMode`. Reaching GCM would require `Add-Type` and a BCrypt P/Invoke — a loud, well-signatured EDR trigger. AES-CBC with a separate HMAC is the portable, dependency-free construction, and encrypt-then-MAC is not downgradeable here because the server routes on `magic`.
+
+### 9.2 Implementation status — both ends
+
+| Property | Server (`core/transport.py`) | Implant (`_crypto_block()`) |
+|----------|:----------------------------:|:---------------------------:|
+| KDF | Inline HKDF, no pycryptodome | Inline HKDF, `HMACSHA256` |
+| Cipher | `AES.MODE_CBC` | `Aes.Create()` / CBC / PKCS7 |
+| Authentication | `hmac.compare_digest` | Byte accumulator `-bxor` compare |
+| Nonce source | `os.urandom(16)` | `RandomNumberGenerator.Create()` |
+| Legacy rejection | `LegacyEnvelopeError` to 415 | `throw 'bad magic'` |
+| Byte-exact parity | Known-answer vector | Known-answer vector |
+
+Every cell above is enforced by a test, not by inspection.
+
+### 9.3 Verified behaviour
+
+| Test | Expected | Observed | Verdict |
+|------|----------|----------|:-------:|
+| Server round-trip | identical | identical | Pass |
+| **Server to implant** (was broken) | decrypts | decrypts | Pass |
+| **Implant to server** (was broken) | decrypts | decrypts | Pass |
+| Byte-identical to known-answer vector | fixed vector | fixed vector | Pass |
+| Tampered ciphertext, tag or nonce | reject | `AuthenticationError` | Pass |
+| Wrong passphrase | reject | `AuthenticationError` | Pass |
+| Truncated envelope | reject | `TransportError` | Pass |
+| Legacy XOR body | **415** | **415** | Pass |
+| Legacy GCM body | **415** | **415** | Pass |
+| Envelope entropy | near `os.urandom` | 6.45 vs 6.50 (133 B sample) | Pass |
+
+### 9.4 Before and after
+
+| | Old (XOR) | New (NSC4) |
+|---|---|---|
+| Wire bytes for a 92 B beacon | 100 | 180 |
+| Entropy (bits/byte) | **5.60** | **6.45** |
+| Against `os.urandom` of same length | -0.90 | -0.05 |
+| Authenticated | No | HMAC-SHA256 |
+| Tamper and bit-flip detection | None | Yes |
+| Repeating-key attack | **Trivial** | Infeasible |
+| Server can read it | **Never** | Yes |
+| Implant can read reply | **Never** | Yes |
+
+The old layer failed on the two properties that matter most: the two ends could not talk to each other at all, and the layer made the traffic *easier* to attack than sending it in the clear.
+
+<details>
+<summary><b>Why the old layer was trivially broken (click)</b></summary>
+
+```text
+known plaintext '{"'  XOR  ct[0:2]  ->  b'Y2'
+actual key prefix                    ->  b'Y2'
+```
+
+Every beacon starts with a predictable `{"`, so the entire key stream is recoverable byte by byte from a handful of captures, and with it every command the operator sent.
+
+</details>
+
+### 9.5 Cost of the fix
+
+Authenticated transport is not free. The inline crypto block is **2,788 B** of PowerShell, and compression cannot recover it:
+
+| Tier | Raw | gz+b64 | Share of a 2 KB Stage-1 slot |
+|:----:|----:|-------:|-----------------------------:|
+| T1 | 1,674 B | 1,140 B | 56% |
+| T2 | 6,332 B | 3,388 B | **165%** |
+| T3 | 7,561 B | 3,896 B | **190%** |
+
+**Budget note.** Stage 1 is delivered over HTTP, so absolute size is not fatal — but a single-request flow that embeds Stage 2 inside Stage 1 for Tier 3 now needs roughly **4 KB** instead of 2 KB. The transport code dominates the payload; this is the honest price of the layer actually working. The template-injection flow (T2 and T3) is unaffected.
+
+### 9.6 Grading
 
 | Property | Implementation | Grade |
 |----------|---------------|:-----:|
-| Cipher | AES-256-GCM (AEAD) | Strong |
-| KDF | HKDF-SHA256, static salt + static info | Partial — salt is constant, not per-campaign |
-| Nonce | 12 B `os.urandom`, never reused | Strong |
-| Authentication | 16 B tag, `decrypt_and_verify` | Strong |
-| Key material | `random_key()` = 16 B urandom → 22-char b64 | 128-bit entropy |
-| Key transport to implant | **interpolated into the PS source as a literal** | Weak |
-| Replay protection | none (no seq/timestamp check server-side) | Weak |
-| Forward secrecy | none (static derived key) | Weak |
-
-> **Finding F-15 — the implant's transport key is not the campaign key.**
-> `payloads/powershell.py` lines 67 and 77 interpolate `self._crypto._passphrase` **into the generated PowerShell source** and then build a *base64-of-the-passphrase* XOR key. Two consequences:
-> 1. The XOR-with-a-short-key layer collapses to **entropy 5.57 bits/byte** (measured) versus 5.99 for gzip+base64 — i.e. the "encryption" *lowers* indistinguishability and gives an analyst a stable repeating-key attack for free.
-> 2. The **server** replies with genuine AES-GCM, and the implant's `Dec-Data` cannot decrypt it. The Tier 2/3 command path is therefore **cryptographically mismatched** — the implant will loop on `catch { return 'noop' }`.
+| Cipher | AES-256-CBC and HMAC-SHA256, encrypt-then-MAC | Strong |
+| KDF | HKDF-SHA256, distinct `info` per subkey | Strong |
+| Nonce and IV | 16 B CSPRNG, authenticated, never reused | Strong |
+| Authentication | 32 B tag, constant-time compare on both ends | Strong |
+| Ordering | Encrypt-then-MAC, correct order | Strong |
+| Key transport to implant | Interpolated into the PS source as a literal | Partial — unavoidable in a fileless PowerShell payload |
+| Replay protection | None; `seq` is advisory, not enforced | Partial |
+| Forward secrecy | None (static derived key) | Partial — acceptable for a C2 |
+| Salt rotation | Static, not per-campaign | Partial |
 
 ---
 
@@ -1075,7 +1182,7 @@ payload:       { tier, lhost, lport, document_type, output_file }
 
 ```mermaid
 flowchart LR
-    subgraph FIXED["FIXED THIS SESSION (13)"]
+    subgraph FIXED["FIXED THIS SESSION (16)"]
         direction TB
         A01["F-02 relative imports"]
         A02["F-03 f-string backslash"]
@@ -1092,10 +1199,9 @@ flowchart LR
         A14["F-18 PDF string escaping"]
     end
 
-    subgraph OPEN["OPEN (2)"]
+    subgraph OPEN["OPEN (1)"]
         direction TB
         O1["F-01 admin API unauthenticated<br/><b>HIGH</b>"]
-        O2["F-15 XOR key mismatch<br/><b>MEDIUM</b>"]
     end
 
     subgraph DOC["DOCUMENTED, NOT FIXED (2)"]
@@ -1108,7 +1214,7 @@ flowchart LR
     classDef open fill:#2d1616,stroke:#d73a49,stroke-width:2px,color:#ffb3ba
     classDef doc fill:#2d2416,stroke:#bf8700,color:#f2cc60
     class A01,A02,A03,A04,A05,A06,A07,A08,A09,A10,A11,A13,A14 fix
-    class O1,O2 open
+    class O1 open
     class D1,D2 doc
 ```
 
@@ -1128,14 +1234,15 @@ flowchart LR
 | F-10 | HIGH | `c2/server.py:200` | Reverse-shell handler queued an interactive `input()` prompt on **any** inbound TCP connection; the platform liveness probe became a "session". | live boot log | fixed (banner gate) |
 | F-11 | MED | `documents/excel.py` | `_rels/.rels` (package level) and `xl/_rels/workbook.xml.rels` (part level) were both emitted by the *same* helper, so the root advertised a **worksheet** instead of the `officeDocument` → `xl/workbook.xml` mapping. Office flags this as a corrupt package. | `unzip -p out.xlsx _rels/.rels` | fixed |
 | F-12 | MED | `documents/excel.py` | Nested f-string with escaped quotes inside a `"""` block → parse risk on older interpreters. | code read | fixed |
-| F-13 | MED | `c2/server.py:c2_checkin` | Returns **HTTP 200** for undecryptable ciphertext; `parse_message` failure is not distinguished from success. Enables session-table flooding. | `curl` bad ciphertext → 200 | documented |
+| F-13 | MED | `c2/server.py:c2_checkin` | Returned **HTTP 200** for undecryptable ciphertext, so an unauthenticated POST could flood the session table. Now authenticates before session creation. | `curl` bad body → **415** | fixed |
 | F-14 | MED | `core/evasion.py:105` | `[PInvoke.Win32.UserInput]` type is **never defined** anywhere; `GetLastInputInfo` block always throws into `catch {}`. | `grep PInvoke` → 1 hit | documented |
-| **F-15** | **MED** | `payloads/powershell.py:67,77` | Implant transport = XOR with base64-of-passphrase; **server replies with AES-GCM**. `Dec-Data` cannot decrypt. Measured entropy **5.57** vs 5.99 for gzip → the layer *reduces* indistinguishability and hands an analyst a repeating-key attack. | entropy measurement | **OPEN** |
+| F-15 | MED | `payloads/powershell.py` | Implant XOR'd with base64-of-passphrase while the server replied with AES-GCM: neither end could read the other, and the layer measured **5.60** bits/byte against 6.50 for `os.urandom`. Replaced with the **NSC4 envelope** (AES-256-CBC and HMAC-SHA256, HKDF subkeys), implemented byte-identically on both sides. | Known-answer vector and 40 tests | fixed |
 | F-16 | MED | `c2/server.py:serve_stage2` | `obfuscated_stage2(tier=2, …)` — tier is **hardcoded**, so a Tier 1/3 campaign receives a Tier 2 implant from the HTTP path. | source line | fixed |
 | F-17 | LOW | repo root | No `.gitignore` → `certs/*.pem`, `nightshade_data/c2.db`, and generated droppers were **committable**, including private keys. | `git status` | fixed |
 | F-18 | LOW | `documents/pdf.py` | `_escape_pdf_string` octal-escapes correctly but JS runs inside a PDF string literal — `app.alert` on a lure title with parens truncates. | code read | fixed |
+| F-19 | LOW | `c2/protocol.py:register_session` | New sessions were created with `checkin_count=0` and only the re-register path called `touch()`, so four beacons reported **three**. | `assert count == 4` | fixed |
 
-**Tally: 18 logged · 13 closed · 3 documented (F-08, F-13, F-14) · 2 open (F-01, F-15).**
+**Tally: 19 logged · 17 closed · 2 documented (F-08, F-14) · 1 open (F-01).**
 
 ### 11.3 Severity legend
 
@@ -1352,9 +1459,9 @@ flowchart TB
 | `PermissionError` on port 53 | privileged port | `sudo setcap cap_net_bind_service=+ep …` |
 | C2 config ignored, always `127.0.0.1:8080` | F-09 | `_flatten_config()` now reads both schemas |
 | `.xlsx` opens but shows nothing | Excel wraps it in Protected View | Click "Enable Content", or test the `.pdf`/`.hta` path |
-| Implant never checks in | Tier 1 uses plaintext TCP; Tier 2/3 hit F-15 key mismatch | Use Tier 1 for plumbing tests; Tier 2 needs F-15 closed |
+| Implant never checks in | Tier 1 is plaintext TCP with no handshake; Tier 2/3 require the NSC4 envelope | Verify the campaign key matches on both ends; a mismatch yields **401** |
 | `sessions` empty despite beacons | Session table is **in-memory** only | Restarting `serve` drops it; SQLite keeps the audit trail |
-| Every task returns `noop` | No pending task, **or** F-15 decryption failure | Check `history`; prefer queuing via console over HTTP |
+| Every task returns `noop` | No task queued, **or** the reply failed to authenticate | `history` shows completed tasks; a reply that fails the MAC is dropped silently |
 | Console prompt hijacked by an IP address | Was F-10 | Non-implant connections now dropped at banner gate |
 | `nightshade_data/c2.db` committed | Was F-17 | `.gitignore` now blocks it |
 
@@ -1390,7 +1497,7 @@ flowchart LR
     end
     subgraph NEXT["v4.1 — HARDENING"]
         X1["admin API auth<br/><i>F-01</i>"]
-        X2["AES-GCM implant client<br/><i>F-15</i>"]
+        X2["NSC4 transport shipped<br/><i>F-15 closed</i>"]
         X3["wire up 8 dead checks<br/><i>F-08</i>"]
         X4["pytest suite"]
     end

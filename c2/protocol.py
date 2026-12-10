@@ -198,11 +198,15 @@ class SessionManager:
             s.ip = ip
             return s
 
+        # A brand-new session has already been seen once: the beacon that
+        # created it. Without this the counter read 3 after four checkins,
+        # because only the re-register path called touch().
         s = Session(
             session_id=session_id,
             ip=ip,
             first_seen=now,
             last_seen=now,
+            checkin_count=1,
         )
         self._sessions[session_id] = s
         self._tasks[session_id] = []
